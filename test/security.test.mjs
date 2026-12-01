@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { buildCurlCommand, shellQuote } from "../src/curlCommand.js";
 import { createRequestDiagnostics, diagnosticsAsText } from "../src/requestDiagnostics.js";
@@ -69,7 +71,16 @@ test("relay rejects oversized request bodies without buffering them", async () =
   await assert.rejects(readJsonBody(declared, 10), (error) => error.status === 413);
 });
 
-test("shell quoting prevents command substitution in generated cURL", () => {
+// A POSIX shell to run the generated command in: sh, or on Windows the one Git for Windows installs.
+const posixShell =
+  process.platform !== "win32"
+    ? "sh"
+    : [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")]
+        .filter(Boolean)
+        .map((dir) => path.join(dir, "Git", "bin", "sh.exe"))
+        .find((file) => existsSync(file));
+
+test("shell quoting prevents command substitution in generated cURL", { skip: posixShell ? false : "no POSIX shell (install Git for Windows)" }, () => {
   assert.equal(shellQuote("it's"), `'it'\\''s'`);
   const command = buildCurlCommand({
     method: "POST",
@@ -77,7 +88,7 @@ test("shell quoting prevents command substitution in generated cURL", () => {
     headers: { "X-Test": "`id` $HOME \\ \"q\" 'single'" },
     body: '{"a":"$(whoami)"}',
   });
-  const echoed = execFileSync("sh", ["-c", command.replace(/^curl/, "printf '%s\\n'")], { encoding: "utf8" });
+  const echoed = execFileSync(posixShell, ["-c", command.replace(/^curl/, "printf '%s\\n'")], { encoding: "utf8" });
   assert.deepEqual(echoed.trim().split("\n"), [
     "-X", "POST", "https://example.test/$(touch /tmp/pwned)",
     "-H", "X-Test: `id` $HOME \\ \"q\" 'single'",
